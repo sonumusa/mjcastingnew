@@ -8,6 +8,13 @@ $db = getDB();
 ensureInvoiceMultipleDateColumns();
 $customers = imLoadParties($db);
 $partyJs = imPartyJs($customers);
+$dukandarParties = array_values(array_filter($customers, static function ($party) {
+    return strtolower(trim((string) ($party['party_type'] ?? ''))) === 'dukandar';
+}));
+$dukandarPartyIds = array_fill_keys(array_map(static function ($party) {
+    return (int) $party['id'];
+}, $dukandarParties), true);
+$dukandarPartyJs = imPartyJs($dukandarParties);
 $hasPartyType = (bool) imPartyTypeColumn($db);
 $nextInvoiceNo = generateMultipleInvoiceNo();
 
@@ -93,12 +100,20 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             $gross = parseDecimal($rec['gross_weight'] ?? 0);
             $ratti = parseDecimal($rec['ratti_impurity'] ?? 0);
             $isFinish = !empty($rec['is_finish']) ? 1 : 0;
+            $dukandarPartyId = $isFinish && !empty($rec['dukandar_party_id'])
+                ? (int) $rec['dukandar_party_id']
+                : null;
+            if ($dukandarPartyId !== null && !isset($dukandarPartyIds[$dukandarPartyId])) {
+                setFlash('error', 'Please select a valid Dukandar party for the finished received row.');
+                back();
+            }
             if ($gross <= 0 && !$isFinish) continue;
             $khalis = convertToKhalis($gross, $ratti);
             $receiveRows[] = [
                 'receive_date' => $receiveDate,
                 'description' => $rec['description'] ?? '',
                 'is_finish' => $isFinish,
+                'dukandar_party_id' => $dukandarPartyId,
                 'gross_weight' => $gross,
                 'ratti_impurity' => $ratti,
                 'khalis_weight' => $khalis
@@ -145,11 +160,11 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             ]);
         }
 
-        $rin = $db->prepare("INSERT INTO invoice_multiple_receives (invoice_multiple_id,receive_date,description,is_finish,gross_weight,ratti_impurity,khalis_weight) VALUES (?,?,?,?,?,?,?)");
+        $rin = $db->prepare("INSERT INTO invoice_multiple_receives (invoice_multiple_id,receive_date,description,is_finish,dukandar_party_id,gross_weight,ratti_impurity,khalis_weight) VALUES (?,?,?,?,?,?,?,?)");
         foreach ($receiveRows as $r) {
             $rin->execute([
                 $invoiceId, $r['receive_date'], $r['description'], $r['is_finish'],
-                $r['gross_weight'], $r['ratti_impurity'], $r['khalis_weight']
+                $r['dukandar_party_id'], $r['gross_weight'], $r['ratti_impurity'], $r['khalis_weight']
             ]);
         }
 
@@ -193,7 +208,9 @@ input[type=number] { -moz-appearance: textfield; appearance: textfield; }
 .total-box { grid-column: span 4; margin-top: 8px; padding: 18px; border-radius: 12px; background: linear-gradient(135deg, #064e3b, #059669); color: #fff; text-align: center; }
 .total-label { font-size: .75rem; text-transform: uppercase; letter-spacing: .1em; opacity: .9; margin-bottom: 6px; }
 .total-value { font-size: 1.6rem; font-family: JetBrains Mono, monospace; font-weight: 700; }
-.receive-row { display: grid; grid-template-columns: 44px 1fr 2fr 1fr 1fr 1fr 44px; gap: 12px; align-items: end; margin-bottom: 12px; padding: 14px; background: var(--bg-surface); border-radius: 12px; border: 1px solid var(--border-color); }
+.receive-row { display: grid; grid-template-columns: 44px 1fr 1.2fr 2fr 1fr 1fr 1fr 44px; gap: 12px; align-items: end; margin-bottom: 12px; padding: 14px; background: var(--bg-surface); border-radius: 12px; border: 1px solid var(--border-color); }
+.receive-row > .form-group { min-width: 0; }
+.receive-dukandar-field select { width: 100%; min-width: 0; }
 @media (max-width: 1100px) { .section-narrow { width: 100%; min-width: auto; } }
 @media (max-width: 768px) { .receive-row { grid-template-columns: 1fr; } }
 </style>';
@@ -395,6 +412,7 @@ require_once __DIR__ . '/../includes/header.php';
 <script>
 let calcRowCount = 0, recRowCount = 0, previousBalance = 0;
 const allParties = <?= json_encode($partyJs) ?>;
+const dukandarParties = <?= json_encode($dukandarPartyJs) ?>;
 const partyTypeColumnExists = <?= $hasPartyType ? 'true' : 'false' ?>;
 const lockedPartyId = 0; // create page: nothing locked
 const preselectParty = <?= json_encode((int) (query('customer_id') ?: 0)) ?>;
@@ -501,9 +519,14 @@ function addCalcRow(data = {}) {
 
 function addReceiveRow(data = {}) {
     const id = recRowCount++;
+    const isFinish = Number(data.is_finish) === 1;
+    const selectedDukandarId = String(data.dukandar_party_id || '');
+    const dukandarOptions = '<option value="">Select Dukandar Party</option>' +
+        dukandarParties.map(p => `<option value="${p.id}" ${String(p.id) === selectedDukandarId ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
     document.getElementById('receives-container').insertAdjacentHTML('beforeend', `<div class="receive-row" id="rec-row-${id}">
-        <div class="form-group"><label style="font-size:.7rem;">Is Finish</label><input type="checkbox" name="receives[${id}][is_finish]" value="1" aria-label="Is finish (received gold)" ${Number(data.is_finish) === 1 ? 'checked' : ''}></div>
+        <div class="form-group"><label style="font-size:.7rem;">Is Finish</label><input type="checkbox" name="receives[${id}][is_finish]" value="1" aria-label="Is finish (received gold)" ${isFinish ? 'checked' : ''} onchange="toggleReceiveDukandar(this)"></div>
         <div class="form-group"><label style="font-size:.7rem;">Date</label><input type="date" name="receives[${id}][receive_date]" class="form-control" value="${data.receive_date || getToday()}"></div>
+        <div class="form-group receive-dukandar-field" style="display:${isFinish ? 'block' : 'none'}"><label style="font-size:.7rem;">Dukandar Party</label><select class="form-control" name="receives[${id}][dukandar_party_id]" ${isFinish ? '' : 'disabled'}>${dukandarOptions}</select></div>
         <div class="form-group"><label style="font-size:.7rem;">Description</label><input type="text" name="receives[${id}][description]" class="form-control" value="${esc(data.description || '')}"></div>
         <div class="form-group"><label style="font-size:.7rem;">Gross Weight</label><input type="number" name="receives[${id}][gross_weight]" class="form-control" step="0.001" value="${data.gross_weight || 0}" oninput="calcLive()"></div>
         <div class="form-group"><label style="font-size:.7rem;">Ratti Impurity</label><input type="number" name="receives[${id}][ratti_impurity]" class="form-control" step="0.001" value="${data.ratti_impurity || 0}" oninput="calcLive()"></div>
@@ -511,6 +534,13 @@ function addReceiveRow(data = {}) {
         <button type="button" class="btn-remove-row" onclick="this.closest('.receive-row').remove();calcLive();"><i class="bi bi-trash"></i></button>
     </div>`);
     calcLive();
+}
+
+function toggleReceiveDukandar(checkbox) {
+    const field = checkbox.closest('.receive-row').querySelector('.receive-dukandar-field');
+    const select = field.querySelector('select');
+    field.style.display = checkbox.checked ? 'block' : 'none';
+    select.disabled = !checkbox.checked;
 }
 
 

@@ -425,6 +425,13 @@ function ensureInvoiceMultipleDateColumns(): void {
     }
 }
 
+function ensureInvoiceRpMazdoriPrintLabelColumn(PDO $db): void {
+    $stmt = $db->query("SHOW COLUMNS FROM invoices LIKE 'rp_mazdori_print_label'");
+    if (!$stmt->fetch()) {
+        $db->exec("ALTER TABLE invoices ADD COLUMN rp_mazdori_print_label TEXT NULL AFTER rp_mazdori_amount");
+    }
+}
+
 /**
  * Generate invoice number
  */

@@ -68,6 +68,7 @@ CREATE TABLE IF NOT EXISTS invoices (
     rp_mazdori_weight DECIMAL(10,3) DEFAULT 0.000,
     rp_mazdori_rate DECIMAL(15,2) DEFAULT 0.00,
     rp_mazdori_amount DECIMAL(15,2) DEFAULT 0.00,
+    rp_mazdori_print_label TEXT NULL,
     
     -- Casting Mazdori fields
     casting_mazdori_weight DECIMAL(10,3) DEFAULT 0.000,

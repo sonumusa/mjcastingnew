@@ -16,6 +16,9 @@ $extraCss = '<style>
     .section-header i { color: var(--gold-primary); font-size: 1.35rem; }
     .section-header h3 { font-family: "Playfair Display", serif; font-size: 1.15rem; color: var(--text-primary); margin: 0; }
     .input-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px; }
+    .invoice-details-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px; align-items: start; }
+    .invoice-details-column { display: grid; gap: 22px; align-content: start; }
+    .invoice-details-column .form-group { margin-bottom: 0; }
     .full-width { grid-column: span 3; }
     .form-group label { display: flex; justify-content: space-between; align-items: center; font-size: 0.75rem; color: var(--text-secondary); margin-bottom: 8px; text-transform: uppercase; letter-spacing: 0.06em; font-weight: 600; }
     .calc-input-wrapper { position: relative; }
@@ -134,6 +137,7 @@ $extraCss = '<style>
 
     @media (max-width: 1024px) { .invoice-grid { grid-template-columns: 1fr; } .live-panel { position: static; } }
     @media (max-width: 760px) {
+        .invoice-details-grid { grid-template-columns: 1fr; }
         .receive-row, .receive-row.has-return-casting { grid-template-columns: 30px repeat(2, minmax(0, 1fr)); }
         .receive-description { grid-column: span 2; }
         .btn-remove-row { grid-column: 2; justify-self: end; }
@@ -141,6 +145,7 @@ $extraCss = '<style>
 </style>';
 
 $db = getDB();
+ensureInvoiceRpMazdoriPrintLabelColumn($db);
 
 $customers = imLoadParties($db);
 $partyJs = imPartyJs($customers);
@@ -165,6 +170,7 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
     $rpRate = parseDecimal(post('rp_rate', 0));
     $rpMazdoriWeight = parseDecimal(post('rp_mazdori_weight', 0));
     $rpMazdoriAmount = parseDecimal(post('rp_mazdori_amount', 0));
+    $rpMazdoriPrintLabel = trim((string) post('rp_mazdori_print_label', ''));
     $castingMazdoriWeight = parseDecimal(post('casting_mazdori_weight', 0));
     $castingMazdoriAmount = parseDecimal(post('casting_mazdori_amount', 0));
     $wasooli = parseDecimal(post('wasooli', 0));
@@ -280,16 +286,18 @@ if ($_SERVER['REQUEST_METHOD'] === 'POST') {
             invoice_no, customer_id, invoice_type, invoice_date, manual_book_no,
             casting_weight, waste_weight, total_weight, ratti, ratti_rate, male_waste, gold_khalis, total_received_khalis,
             rp_rate, rp_amount, rp_mazdori_weight, rp_mazdori_rate, rp_mazdori_amount,
+            rp_mazdori_print_label,
             casting_mazdori_weight, casting_mazdori_rate, casting_mazdori_amount,
             effective_gold, grand_total, wasooli, previous_balance, remaining_balance,
             remarks, status, created_by
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)");
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?)");
 
         $stmt->execute([
             $invoiceNo, $customerId, $invoiceType, $invoiceDate, $manualBookNo,
             $calc['casting_weight'], $calc['waste_weight'], $calc['total_weight'],
             $calc['ratti'], $calc['ratti_rate'], $calc['male_waste'], $calc['gold_khalis'], $totalReceivedKhalis,
             $calc['rp_rate'], $calc['rp_amount'], $calc['rp_mazdori_weight'], 0, $calc['rp_mazdori_amount'],
+            $rpMazdoriPrintLabel,
             $calc['casting_mazdori_weight'], 0, $calc['casting_mazdori_amount'],
             $calc['effective_gold'], $calc['grand_total'], $calc['wasooli'], $previousBalance, $calc['remaining_balance'],
             $remarks, $_SESSION['user_id']
@@ -360,35 +368,40 @@ require_once __DIR__ . '/../includes/header.php';
                     <i class="bi bi-info-circle"></i>
                     <h3>Invoice Details</h3>
                 </div>
-                <div class="input-grid">
-                    <div class="form-group full-width">
-                        <label>Invoice Type <span class="font-urdu">بل کی قسم</span></label>
-                        <select name="invoice_type" id="invoice_type" class="form-control" required onchange="filterParties()">
-                            <option value="customer">Customer Invoice (گاہک بل)</option>
-                            <option value="dukandar">Dukandar Invoice (دوکاندار بل)</option>
-                            <option value="karigar">Karigar Invoice (کاریگر بل)</option>
-                        </select>
-                    </div>
-                    <div class="form-group full-width">
-                        <label>Party <span class="font-urdu">گاہک / پارٹی</span></label>
-                        <select name="customer_id" id="customer_id" class="form-control" required onchange="updateCustomerBalance(this.value)">
-                            <option value="">Select Party</option>
-                        </select>
-                        <div id="customer-info" class="customer-info-box" style="display:none;background:var(--bg-surface);border:1px solid var(--gold-muted);padding:12px 16px;border-radius:10px;margin-top:12px;">
-                            <div style="font-weight:600;font-size:1rem;color:var(--gold-primary);margin-bottom:8px;" id="selected-customer-name"></div>
-                            <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
-                                <span class="text-muted" style="font-size:0.8rem;">Previous Sabqa Balance: <span id="last-balance-display" class="mono" style="font-weight:600;color:var(--gold-bright);font-size:1.1rem;">0.000 g</span></span>
-                                <span class="text-muted" style="font-size:0.8rem;">Opening: <span id="opening-balance-display" class="mono">0.000 g</span></span>
+                <div class="invoice-details-grid">
+                    <div class="invoice-details-column">
+                        <div class="form-group">
+                            <label>Date <span class="font-urdu">تاریخ</span></label>
+                            <input type="date" name="invoice_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
+                        </div>
+                        <div class="form-group">
+                            <label>Party <span class="font-urdu">گاہک / پارٹی</span></label>
+                            <select name="customer_id" id="customer_id" class="form-control" required onchange="updateCustomerBalance(this.value)">
+                                <option value="">Select Party</option>
+                            </select>
+                            <div id="customer-info" class="customer-info-box" style="display:none;background:var(--bg-surface);border:1px solid var(--gold-muted);padding:12px 16px;border-radius:10px;margin-top:12px;">
+                                <div style="font-weight:600;font-size:1rem;color:var(--gold-primary);margin-bottom:8px;" id="selected-customer-name"></div>
+                                <div style="display:flex;justify-content:space-between;gap:12px;flex-wrap:wrap;">
+                                    <span class="text-muted" style="font-size:0.8rem;">Previous Sabqa Balance: <span id="last-balance-display" class="mono" style="font-weight:600;color:var(--gold-bright);font-size:1.1rem;">0.000 g</span></span>
+                                    <span class="text-muted" style="font-size:0.8rem;">Opening: <span id="opening-balance-display" class="mono">0.000 g</span></span>
+                                </div>
                             </div>
                         </div>
                     </div>
-                    <div class="form-group">
-                        <label>Date <span class="font-urdu">تاریخ</span></label>
-                        <input type="date" name="invoice_date" class="form-control" value="<?= date('Y-m-d') ?>" required>
-                    </div>
-                    <div class="form-group">
-                        <label>Book No <span class="font-urdu">بک نمبر</span></label>
-                        <input type="text" name="manual_book_no" class="form-control" placeholder="Optional">
+                    <div class="invoice-details-column">
+                        <div class="form-group">
+                            <label>Invoice Type <span class="font-urdu">بل کی قسم</span></label>
+                            <select name="invoice_type" id="invoice_type" class="form-control" required onchange="filterParties()">
+                                <option value="customer">Customer Invoice (گاہک بل)</option>
+                                <option value="dukandar">Dukandar Invoice (دوکاندار بل)</option>
+                                <option value="karigar">Karigar Invoice (کاریگر بل)</option>
+                            </select>
+                        </div>
+                                                <div class="form-group">
+                            <label>Book No <span class="font-urdu">بک نمبر</span></label>
+                            <input type="text" name="manual_book_no" class="form-control" placeholder="Optional">
+                        </div>
+
                     </div>
                 </div>
             </div>
@@ -474,6 +487,11 @@ require_once __DIR__ . '/../includes/header.php';
                             <input type="number" name="casting_mazdori_amount" id="casting_mazdori_amount" class="form-control" step="0.01" value="0" oninput="calculateLive()">
                             <span class="unit-label">Rs</span>
                         </div>
+                    </div>
+                    <div class="form-group">
+                        <label>RP Mazdori Print Text</label>
+                        <input type="text" name="rp_mazdori_print_label" class="form-control" value="" dir="auto">
+                        <div class="formula-hint">Optional; replaces آر پی مزدوری on the printed invoice</div>
                     </div>
                     <div class="form-group hidden-field">
                         <label>Wasooli <span class="font-urdu">وصولی</span></label>
